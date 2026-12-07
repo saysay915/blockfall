@@ -1,0 +1,450 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>ブロックフォール</title>
+<style>
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; min-height: 100vh;
+    display: flex; align-items: center; justify-content: center;
+    background: radial-gradient(circle at 30% 20%, #6f8fc9, #3d5285 75%);
+    font-family: "Segoe UI", "Hiragino Sans", "Meiryo", sans-serif;
+    color: #ffffff; user-select: none;
+  }
+  .wrap { display: flex; gap: 20px; align-items: flex-start; padding: 16px; }
+  canvas#board {
+    background: #2b3a5c; border: 3px solid #a9c1ef; border-radius: 8px;
+    box-shadow: 0 0 30px rgba(170,200,255,.5);
+  }
+  .side { display: flex; flex-direction: column; gap: 14px; width: 160px; }
+  .panel {
+    background: rgba(255,255,255,.18); border: 1px solid #a9c1ef;
+    border-radius: 8px; padding: 10px 12px;
+  }
+  .panel h3 { margin: 0 0 6px; font-size: 13px; color: #e0eaff; letter-spacing: .1em; }
+  .val { font-size: 24px; font-weight: bold; }
+  .help { font-size: 12px; line-height: 1.7; color: #f0f4ff; }
+  .overlay {
+    position: absolute; inset: 0; display: flex; flex-direction: column;
+    align-items: center; justify-content: center; background: rgba(30,45,80,.75);
+    border-radius: 8px; text-align: center;
+  }
+  .overlay.hidden { display: none; }
+  .overlay h2 { margin: 0 0 12px; font-size: 28px; }
+  button {
+    background: #4a7dff; color: #fff; border: none; border-radius: 6px;
+    padding: 10px 22px; font-size: 16px; cursor: pointer;
+  }
+  button:hover { background: #6a95ff; }
+  .boardBox { position: relative; }
+  .touch { display: none; margin-top: 10px; gap: 6px; flex-wrap: wrap; justify-content: center; }
+  .touch button { padding: 12px 14px; font-size: 18px; }
+  @media (max-width: 600px) {
+    .wrap { flex-direction: column; align-items: center; }
+    .side { flex-direction: row; flex-wrap: wrap; width: auto; justify-content: center; }
+    .help { display: none; }
+    .touch { display: flex; }
+  }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <div>
+    <div class="boardBox">
+      <canvas id="board" width="300" height="600"></canvas>
+      <div class="overlay" id="overlay">
+        <h2 id="ovTitle">ブロックフォール</h2>
+        <p id="ovText">横一列そろえて消そう！</p>
+        <button id="startBtn">スタート</button>
+      </div>
+    </div>
+    <div class="touch">
+      <button data-a="left">◀</button>
+      <button data-a="rotate">⟳</button>
+      <button data-a="right">▶</button>
+      <button data-a="down">▼</button>
+      <button data-a="drop">⤓</button>
+    </div>
+  </div>
+  <div class="side">
+    <div class="panel"><h3>NEXT</h3><canvas id="next" width="120" height="90"></canvas></div>
+    <div class="panel"><h3>SCORE</h3><div class="val" id="score">0</div></div>
+    <div class="panel"><h3>LEVEL</h3><div class="val" id="level">1</div></div>
+    <div class="panel"><h3>LINES</h3><div class="val" id="lines">0</div></div>
+    <div class="panel help">
+      ← → : 移動<br>
+      ↑ / X : 右回転<br>
+      Z : 左回転<br>
+      ↓ : ソフトドロップ<br>
+      Space : ハードドロップ<br>
+      P : 一時停止<br>
+      M : サウンド切替
+    </div>
+    <button id="muteBtn" style="font-size:14px;padding:8px 10px;">🔊 サウンド ON</button>
+  </div>
+</div>
+
+<script>
+(() => {
+  const COLS = 10, ROWS = 20, SIZE = 30;
+  const board = document.getElementById('board');
+  const ctx = board.getContext('2d');
+  const nextCtx = document.getElementById('next').getContext('2d');
+  const overlay = document.getElementById('overlay');
+  const ovTitle = document.getElementById('ovTitle');
+  const ovText = document.getElementById('ovText');
+  const startBtn = document.getElementById('startBtn');
+  const scoreEl = document.getElementById('score');
+  const levelEl = document.getElementById('level');
+  const linesEl = document.getElementById('lines');
+
+  // ブロックの形と色
+  const SHAPES = [
+    { color: '#4dd0e1', m: [[0,0,0,0],[1,1,1,1],[0,0,0,0],[0,0,0,0]] },
+    { color: '#ffd54f', m: [[1,1],[1,1]] },
+    { color: '#ba68c8', m: [[0,1,0],[1,1,1],[0,0,0]] },
+    { color: '#81c784', m: [[0,1,1],[1,1,0],[0,0,0]] },
+    { color: '#e57373', m: [[1,1,0],[0,1,1],[0,0,0]] },
+    { color: '#64b5f6', m: [[1,0,0],[1,1,1],[0,0,0]] },
+    { color: '#ffb74d', m: [[0,0,1],[1,1,1],[0,0,0]] },
+  ];
+
+  let grid, piece, nextPiece, bag, score, lines, level;
+  let dropInterval, dropTimer, lastTime, running = false, paused = false, gameOver = false;
+  let flashRows = [], flashTimer = 0;
+
+  // ===== 効果音（Web Audio APIで合成。音声ファイル不要） =====
+  let audioCtx = null, muted = false;
+  function ensureAudio() {
+    if (!audioCtx) audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+    if (audioCtx.state === 'suspended') audioCtx.resume();
+  }
+  function tone(freq, dur, { type = 'square', vol = 0.15, delay = 0, slideTo = null } = {}) {
+    if (muted || !audioCtx) return;
+    const t0 = audioCtx.currentTime + delay;
+    const osc = audioCtx.createOscillator();
+    const gain = audioCtx.createGain();
+    osc.type = type;
+    osc.frequency.setValueAtTime(freq, t0);
+    if (slideTo) osc.frequency.exponentialRampToValueAtTime(slideTo, t0 + dur);
+    gain.gain.setValueAtTime(vol, t0);
+    gain.gain.exponentialRampToValueAtTime(0.001, t0 + dur);
+    osc.connect(gain).connect(audioCtx.destination);
+    osc.start(t0);
+    osc.stop(t0 + dur + 0.02);
+  }
+  function noise(dur, vol = 0.2) {
+    if (muted || !audioCtx) return;
+    const len = Math.floor(audioCtx.sampleRate * dur);
+    const buf = audioCtx.createBuffer(1, len, audioCtx.sampleRate);
+    const data = buf.getChannelData(0);
+    for (let i = 0; i < len; i++) data[i] = (Math.random() * 2 - 1) * (1 - i / len);
+    const src = audioCtx.createBufferSource();
+    const gain = audioCtx.createGain();
+    const filter = audioCtx.createBiquadFilter();
+    filter.type = 'lowpass'; filter.frequency.value = 900;
+    gain.gain.value = vol;
+    src.buffer = buf;
+    src.connect(filter).connect(gain).connect(audioCtx.destination);
+    src.start();
+  }
+  const SFX = {
+    move:   () => tone(220, 0.04, { vol: 0.06 }),
+    rotate: () => tone(520, 0.06, { type: 'triangle', vol: 0.12, slideTo: 700 }),
+    soft:   () => tone(160, 0.03, { vol: 0.04 }),
+    lock:   () => tone(110, 0.1, { type: 'triangle', vol: 0.2, slideTo: 70 }),
+    drop:   () => { noise(0.15, 0.25); tone(90, 0.15, { type: 'sine', vol: 0.3, slideTo: 50 }); },
+    clear:  (n) => {
+      const notes = [523, 659, 784, 1047, 1319];
+      for (let i = 0; i < n + 1; i++)
+        tone(notes[i], 0.12, { type: 'square', vol: 0.1, delay: i * 0.07 });
+      if (n >= 4) tone(1568, 0.35, { type: 'triangle', vol: 0.12, delay: 0.35 });
+    },
+    levelUp: () => [392, 523, 659, 784].forEach((f, i) =>
+      tone(f, 0.15, { type: 'triangle', vol: 0.15, delay: 0.45 + i * 0.09 })),
+    start:  () => [330, 440, 660].forEach((f, i) =>
+      tone(f, 0.1, { type: 'square', vol: 0.1, delay: i * 0.08 })),
+    pause:  () => tone(440, 0.08, { type: 'sine', vol: 0.12 }),
+    gameOver: () => [392, 330, 262, 196].forEach((f, i) =>
+      tone(f, 0.3, { type: 'sawtooth', vol: 0.1, delay: i * 0.22 })),
+  };
+
+  const emptyGrid = () => Array.from({ length: ROWS }, () => Array(COLS).fill(null));
+
+  // 7種を1セットにしてシャッフル（偏り防止）
+  function takeFromBag() {
+    if (!bag || bag.length === 0) {
+      bag = [0,1,2,3,4,5,6];
+      for (let i = bag.length - 1; i > 0; i--) {
+        const j = Math.floor(Math.random() * (i + 1));
+        [bag[i], bag[j]] = [bag[j], bag[i]];
+      }
+    }
+    const s = SHAPES[bag.pop()];
+    return { m: s.m.map(r => r.slice()), color: s.color, x: 0, y: 0 };
+  }
+
+  function spawn() {
+    piece = nextPiece || takeFromBag();
+    nextPiece = takeFromBag();
+    piece.x = Math.floor((COLS - piece.m[0].length) / 2);
+    piece.y = piece.m[0].every(v => !v) ? -1 : 0;
+    if (collides(piece.m, piece.x, piece.y)) endGame();
+  }
+
+  function collides(m, ox, oy) {
+    for (let y = 0; y < m.length; y++)
+      for (let x = 0; x < m[y].length; x++) {
+        if (!m[y][x]) continue;
+        const gx = ox + x, gy = oy + y;
+        if (gx < 0 || gx >= COLS || gy >= ROWS) return true;
+        if (gy >= 0 && grid[gy][gx]) return true;
+      }
+    return false;
+  }
+
+  function rotate(m, dir) {
+    const n = m.length;
+    const r = Array.from({ length: n }, () => Array(n).fill(0));
+    for (let y = 0; y < n; y++)
+      for (let x = 0; x < n; x++)
+        if (dir > 0) r[x][n - 1 - y] = m[y][x];
+        else r[n - 1 - x][y] = m[y][x];
+    return r;
+  }
+
+  function tryRotate(dir) {
+    const r = rotate(piece.m, dir);
+    // 壁際でも回せるよう少しずらして試す
+    for (const [dx, dy] of [[0,0],[-1,0],[1,0],[-2,0],[2,0],[0,-1]]) {
+      if (!collides(r, piece.x + dx, piece.y + dy)) {
+        piece.m = r; piece.x += dx; piece.y += dy;
+        SFX.rotate();
+        return;
+      }
+    }
+  }
+
+  function move(dx) {
+    if (!collides(piece.m, piece.x + dx, piece.y)) { piece.x += dx; SFX.move(); }
+  }
+
+  function softDrop() {
+    if (!collides(piece.m, piece.x, piece.y + 1)) {
+      piece.y++; score += 1; updateHUD(); SFX.soft();
+    } else lock();
+    dropTimer = 0;
+  }
+
+  function hardDrop() {
+    let d = 0;
+    while (!collides(piece.m, piece.x, piece.y + 1)) { piece.y++; d++; }
+    score += d * 2;
+    lock(true);
+  }
+
+  function ghostY() {
+    let y = piece.y;
+    while (!collides(piece.m, piece.x, y + 1)) y++;
+    return y;
+  }
+
+  function lock(hard = false) {
+    for (let y = 0; y < piece.m.length; y++)
+      for (let x = 0; x < piece.m[y].length; x++) {
+        if (!piece.m[y][x]) continue;
+        const gy = piece.y + y;
+        if (gy < 0) { endGame(); return; } // 上まで積み上がった
+        grid[gy][piece.x + x] = piece.color;
+      }
+    const full = [];
+    for (let y = 0; y < ROWS; y++) if (grid[y].every(c => c)) full.push(y);
+    if (hard) SFX.drop(); else SFX.lock();
+    if (full.length) {
+      flashRows = full; flashTimer = 200;
+      SFX.clear(full.length);
+    } else {
+      spawn();
+    }
+    updateHUD();
+    dropTimer = 0;
+  }
+
+  function clearRows() {
+    for (const y of flashRows) {
+      grid.splice(y, 1);
+      grid.unshift(Array(COLS).fill(null));
+    }
+    const n = flashRows.length;
+    score += [0, 100, 300, 500, 800][n] * level;
+    lines += n;
+    const prevLevel = level;
+    level = Math.floor(lines / 10) + 1;
+    if (level > prevLevel) SFX.levelUp();
+    dropInterval = Math.max(80, 800 - (level - 1) * 70);
+    flashRows = [];
+    updateHUD();
+    spawn();
+  }
+
+  function updateHUD() {
+    scoreEl.textContent = score;
+    levelEl.textContent = level;
+    linesEl.textContent = lines;
+  }
+
+  function drawCell(c, x, y, color, alpha = 1, s = SIZE) {
+    c.globalAlpha = alpha;
+    c.fillStyle = color;
+    c.fillRect(x * s + 1, y * s + 1, s - 2, s - 2);
+    c.fillStyle = 'rgba(255,255,255,.3)';
+    c.fillRect(x * s + 1, y * s + 1, s - 2, 4);
+    c.fillStyle = 'rgba(0,0,0,.25)';
+    c.fillRect(x * s + 1, y * s + s - 5, s - 2, 4);
+    c.globalAlpha = 1;
+  }
+
+  function draw() {
+    ctx.clearRect(0, 0, board.width, board.height);
+    // グリッド線
+    ctx.strokeStyle = 'rgba(255,255,255,.12)';
+    for (let x = 1; x < COLS; x++) { ctx.beginPath(); ctx.moveTo(x*SIZE,0); ctx.lineTo(x*SIZE,ROWS*SIZE); ctx.stroke(); }
+    for (let y = 1; y < ROWS; y++) { ctx.beginPath(); ctx.moveTo(0,y*SIZE); ctx.lineTo(COLS*SIZE,y*SIZE); ctx.stroke(); }
+
+    for (let y = 0; y < ROWS; y++)
+      for (let x = 0; x < COLS; x++)
+        if (grid[y][x]) {
+          const flashing = flashRows.includes(y);
+          drawCell(ctx, x, y, flashing ? '#ffffff' : grid[y][x]);
+        }
+
+    if (piece && !flashRows.length && !gameOver) {
+      const gy = ghostY();
+      for (let y = 0; y < piece.m.length; y++)
+        for (let x = 0; x < piece.m[y].length; x++)
+          if (piece.m[y][x]) {
+            if (gy + y >= 0) drawCell(ctx, piece.x + x, gy + y, piece.color, 0.3);
+            if (piece.y + y >= 0) drawCell(ctx, piece.x + x, piece.y + y, piece.color);
+          }
+    }
+
+    // NEXT表示
+    nextCtx.clearRect(0, 0, 120, 90);
+    if (nextPiece) {
+      const s = 24, m = nextPiece.m;
+      const cells = [];
+      m.forEach((r, y) => r.forEach((v, x) => v && cells.push([x, y])));
+      const minX = Math.min(...cells.map(c => c[0])), maxX = Math.max(...cells.map(c => c[0]));
+      const minY = Math.min(...cells.map(c => c[1])), maxY = Math.max(...cells.map(c => c[1]));
+      const offX = (120 - (maxX - minX + 1) * s) / 2, offY = (90 - (maxY - minY + 1) * s) / 2;
+      nextCtx.save();
+      nextCtx.translate(offX, offY);
+      cells.forEach(([x, y]) => drawCell(nextCtx, x - minX, y - minY, nextPiece.color, 1, s));
+      nextCtx.restore();
+    }
+  }
+
+  function loop(t) {
+    if (!running) return;
+    const dt = t - lastTime; lastTime = t;
+    if (!paused) {
+      if (flashRows.length) {
+        flashTimer -= dt;
+        if (flashTimer <= 0) clearRows();
+      } else {
+        dropTimer += dt;
+        if (dropTimer >= dropInterval) {
+          dropTimer = 0;
+          if (!collides(piece.m, piece.x, piece.y + 1)) piece.y++;
+          else lock();
+        }
+      }
+    }
+    draw();
+    requestAnimationFrame(loop);
+  }
+
+  function start() {
+    ensureAudio();
+    SFX.start();
+    grid = emptyGrid();
+    bag = []; nextPiece = null;
+    score = 0; lines = 0; level = 1;
+    dropInterval = 800; dropTimer = 0;
+    flashRows = []; gameOver = false; paused = false;
+    spawn(); updateHUD();
+    overlay.classList.add('hidden');
+    running = true;
+    lastTime = performance.now();
+    requestAnimationFrame(loop);
+  }
+
+  function endGame() {
+    if (gameOver) return;
+    gameOver = true; running = false;
+    SFX.gameOver();
+    draw();
+    ovTitle.textContent = 'ゲームオーバー';
+    ovText.textContent = `スコア: ${score}　ライン: ${lines}`;
+    startBtn.textContent = 'もう一度';
+    overlay.classList.remove('hidden');
+  }
+
+  function togglePause() {
+    if (!running) return;
+    paused = !paused;
+    SFX.pause();
+    if (paused) {
+      ovTitle.textContent = '一時停止中';
+      ovText.textContent = 'P キーで再開';
+      startBtn.style.display = 'none';
+      overlay.classList.remove('hidden');
+    } else {
+      overlay.classList.add('hidden');
+      startBtn.style.display = '';
+    }
+  }
+
+  function action(a) {
+    if (!running || paused || flashRows.length) return;
+    switch (a) {
+      case 'left': move(-1); break;
+      case 'right': move(1); break;
+      case 'down': softDrop(); break;
+      case 'rotate': tryRotate(1); break;
+      case 'rotateL': tryRotate(-1); break;
+      case 'drop': hardDrop(); break;
+    }
+  }
+
+  document.addEventListener('keydown', e => {
+    const map = {
+      ArrowLeft: 'left', ArrowRight: 'right', ArrowDown: 'down',
+      ArrowUp: 'rotate', KeyX: 'rotate', KeyZ: 'rotateL', Space: 'drop',
+    };
+    if (e.code === 'KeyP') { togglePause(); return; }
+    if (e.code === 'KeyM') { toggleMute(); return; }
+    if (e.code === 'Enter' && !running) { start(); return; }
+    if (map[e.code]) { e.preventDefault(); action(map[e.code]); }
+  });
+
+  document.querySelectorAll('.touch button').forEach(b =>
+    b.addEventListener('click', () => action(b.dataset.a)));
+  startBtn.addEventListener('click', start);
+
+  const muteBtn = document.getElementById('muteBtn');
+  function toggleMute() {
+    muted = !muted;
+    muteBtn.textContent = muted ? '🔇 サウンド OFF' : '🔊 サウンド ON';
+    if (!muted) { ensureAudio(); SFX.pause(); }
+  }
+  muteBtn.addEventListener('click', () => { toggleMute(); muteBtn.blur(); });
+
+  grid = emptyGrid();
+  draw();
+})();
+</script>
+</body>
+</html>
