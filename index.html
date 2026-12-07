@@ -1,0 +1,936 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>ブロックフォール</title>
+<style>
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; min-height: 100vh;
+    display: flex; align-items: center; justify-content: center;
+    background: radial-gradient(circle at 30% 20%, #6f8fc9, #3d5285 75%);
+    font-family: "Segoe UI", "Hiragino Sans", "Meiryo", sans-serif;
+    color: #ffffff; user-select: none; -webkit-user-select: none;
+    -webkit-touch-callout: none; -webkit-tap-highlight-color: transparent;
+    touch-action: manipulation; /* ダブルタップでの拡大を防ぐ */
+    overscroll-behavior: none;
+  }
+  input { user-select: text; -webkit-user-select: text; }
+  /* 盤面は JS(fitBoard) が画面に収まる倍率を計算して縮小する */
+  .boardFit { position: relative; }
+  .boardBox { transform-origin: 0 0; }
+  canvas#board { display: block; touch-action: none; } /* スワイプ中にページがスクロールしないように */
+  .playCol { display: flex; flex-direction: column; align-items: center; }
+  #pauseBtn { display: none; }
+  .wrap { display: flex; gap: 20px; align-items: flex-start; padding: 16px; }
+  canvas#board {
+    background: #2b3a5c; border: 3px solid #a9c1ef; border-radius: 8px;
+    box-shadow: 0 0 30px rgba(170,200,255,.5);
+  }
+  .side { display: flex; flex-direction: column; gap: 14px; width: 160px; }
+  .panel {
+    background: rgba(255,255,255,.18); border: 1px solid #a9c1ef;
+    border-radius: 8px; padding: 10px 12px;
+  }
+  .panel h3 { margin: 0 0 6px; font-size: 13px; color: #e0eaff; letter-spacing: .1em; }
+  .val { font-size: 24px; font-weight: bold; }
+  .help { font-size: 12px; line-height: 1.7; color: #f0f4ff; }
+  .overlay {
+    position: absolute; inset: 0; display: flex; flex-direction: column;
+    align-items: center; justify-content: center; background: rgba(30,45,80,.75);
+    border-radius: 8px; text-align: center;
+  }
+  .overlay.hidden { display: none; }
+  .overlay h2 { margin: 0 0 12px; font-size: 28px; }
+  button {
+    background: #4a7dff; color: #fff; border: none; border-radius: 6px;
+    padding: 10px 22px; font-size: 16px; cursor: pointer;
+  }
+  button:hover { background: #6a95ff; }
+  .boardBox { position: relative; }
+  .btnRow { display: flex; gap: 10px; margin-top: 6px; }
+  .btnSub { background: rgba(255,255,255,.2); border: 1px solid #a9c1ef; }
+  .btnSub:hover { background: rgba(255,255,255,.32); }
+  .newRecord {
+    color: #ffe066; font-weight: bold; font-size: 20px; margin: 0 0 10px;
+    animation: blink .6s steps(2) infinite;
+  }
+  @keyframes blink { 50% { opacity: .25; } }
+
+  /* ===== タイトル画面 ===== */
+  .title {
+    position: absolute; inset: 0; display: flex; flex-direction: column;
+    align-items: center; justify-content: center; gap: 14px;
+    background: linear-gradient(rgba(30,45,80,.55), rgba(30,45,80,.85));
+    border-radius: 8px; text-align: center; padding: 16px;
+  }
+  .title.hidden { display: none; }
+  .logo { margin: 0; line-height: 1.05; font-size: 40px; font-weight: 900; letter-spacing: .04em; }
+  .logo span { display: inline-block; text-shadow: 0 3px 0 rgba(0,0,0,.35); animation: bob 1.8s ease-in-out infinite; }
+  @keyframes bob { 50% { transform: translateY(-5px); } }
+  .tagline { margin: 0; font-size: 13px; color: #e0eaff; }
+  .startBig { font-size: 20px; padding: 12px 40px; border-radius: 30px; box-shadow: 0 4px 0 #2f56c0; }
+  .startBig:active { transform: translateY(2px); box-shadow: 0 2px 0 #2f56c0; }
+  .hiBox {
+    width: 220px; background: rgba(255,255,255,.14); border: 1px solid #a9c1ef;
+    border-radius: 8px; padding: 10px 14px;
+  }
+  .hiBox h3 { margin: 0 0 6px; font-size: 13px; color: #ffe066; letter-spacing: .15em; }
+  .hiBox ol { margin: 0; padding: 0; list-style: none; font-size: 14px; }
+  .hiBox li { display: flex; justify-content: space-between; padding: 2px 0; border-bottom: 1px dashed rgba(255,255,255,.15); }
+  .hiBox li:last-child { border-bottom: none; }
+  .hiBox li.me { color: #ffe066; font-weight: bold; }
+  .hiBox .rank { width: 2.2em; text-align: left; color: #c8d6f5; }
+  .hiBox .sc { flex: 1; text-align: right; font-variant-numeric: tabular-nums; }
+  .hiBox .ln { width: 4.5em; text-align: right; color: #c8d6f5; font-size: 12px; }
+  .hiBox .empty { color: #c8d6f5; font-size: 12px; justify-content: center; }
+  .linkBtn { background: none; padding: 4px; font-size: 11px; color: #c8d6f5; text-decoration: underline; }
+  .linkBtn:hover { background: none; color: #fff; }
+  .pressKey { font-size: 12px; color: #e0eaff; animation: blink 1.2s steps(2) infinite; }
+  .title { gap: 10px; }
+  .logo { font-size: 36px; }
+  .nameRow { display: flex; align-items: center; gap: 8px; font-size: 13px; color: #e0eaff; }
+  .nameRow input {
+    width: 130px; padding: 6px 8px; font-size: 16px; border-radius: 6px;
+    border: 1px solid #a9c1ef; background: rgba(255,255,255,.92); color: #22304f;
+  }
+  .nameRow input:focus { outline: 2px solid #ffe066; }
+  .tabs { display: flex; gap: 4px; margin-bottom: 6px; }
+  .tabs button {
+    flex: 1; padding: 4px 6px; font-size: 12px; border-radius: 5px;
+    background: rgba(255,255,255,.12); color: #c8d6f5;
+  }
+  .tabs button.on { background: #ffe066; color: #22304f; font-weight: bold; }
+  .tabs button[hidden] { display: none; }
+  .hiBox ol { font-size: 13px; }
+  .hiBox .nm { flex: 1; text-align: left; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; padding-right: 6px; }
+  .hiBox .sc { flex: none; min-width: 4.5em; }
+  .netNote { margin: 6px 0 0; font-size: 12px; color: #c8d6f5; min-height: 1em; }
+  /* ===== タッチ操作ボタン ===== */
+  .touch {
+    display: none; width: 100%; max-width: 420px; margin-top: 8px;
+    grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 6px;
+  }
+  .touch button {
+    height: 64px; padding: 0; font-size: 28px; line-height: 1; border-radius: 14px;
+    background: rgba(74,125,255,.9); box-shadow: 0 4px 0 #2f56c0;
+    touch-action: none;
+  }
+  .touch button.pressed { background: #6a95ff; transform: translateY(3px); box-shadow: 0 1px 0 #2f56c0; }
+  .touch button[data-a="drop"], .touch button[data-a="rotate"] { background: rgba(255,170,60,.95); box-shadow: 0 4px 0 #c46f12; }
+  .touch button[data-a="drop"].pressed, .touch button[data-a="rotate"].pressed { background: #ffc173; box-shadow: 0 1px 0 #c46f12; }
+  .pressKey { white-space: pre-line; }
+
+  /* タッチ端末：操作ボタンと一時停止ボタンを出し、キーボード説明は隠す */
+  @media (pointer: coarse), (max-width: 600px) {
+    .touch { display: grid; }
+    .help { display: none; }
+    #pauseBtn { display: block; }
+  }
+  /* 縦長のスマホ：情報パネルを盤面の上に1行で並べる */
+  @media (max-width: 600px) {
+    body { align-items: flex-start; min-height: 100dvh; }
+    .wrap { flex-direction: column; align-items: center; gap: 8px; padding: 8px; width: 100%; }
+    .playCol { width: 100%; }
+    .side {
+      order: -1; flex-direction: row; flex-wrap: nowrap; align-items: stretch;
+      width: 100%; max-width: 420px; gap: 4px;
+    }
+    .panel { flex: 1 1 0; min-width: 0; padding: 4px 6px; border-radius: 6px; }
+    .panel h3 { font-size: 10px; margin: 0 0 2px; letter-spacing: .05em; }
+    .val { font-size: 15px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .panel.nextP { flex: none; }
+    #next { display: block; width: 48px; height: 36px; }
+    #muteBtn .lbl { display: none; }
+    #muteBtn, #pauseBtn { flex: none; padding: 0 10px; font-size: 18px !important; border-radius: 6px; }
+  }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <div class="playCol">
+    <div class="boardFit" id="boardFit">
+    <div class="boardBox" id="boardBox">
+      <canvas id="board" width="300" height="600"></canvas>
+      <!-- タイトル画面 -->
+      <div class="title" id="titleScreen">
+        <h1 class="logo" id="logo"></h1>
+        <p class="tagline">横一列そろえて消そう！</p>
+        <label class="nameRow">ニックネーム
+          <input id="nameInput" maxlength="12" placeholder="入れるとランキングに載ります" autocomplete="off">
+        </label>
+        <button class="startBig" id="titleStartBtn">スタート</button>
+        <div class="pressKey">Enter キーでもスタート</div>
+        <div class="hiBox">
+          <div class="tabs" id="tabs">
+            <button data-tab="online" hidden>🌐 みんな</button>
+            <button data-tab="local">この端末</button>
+          </div>
+          <ol id="hiList"></ol>
+          <p class="netNote" id="netNote"></p>
+        </div>
+        <button class="linkBtn" id="resetHiBtn">記録をリセット</button>
+      </div>
+      <!-- 一時停止・ゲームオーバー -->
+      <div class="overlay hidden" id="overlay">
+        <h2 id="ovTitle"></h2>
+        <p class="newRecord" id="newRecord" style="display:none">★ NEW RECORD! ★</p>
+        <p id="ovText"></p>
+        <p class="netNote" id="netStatus"></p>
+        <div class="btnRow" id="ovBtns">
+          <button id="startBtn">もう一度</button>
+          <button class="btnSub" id="toTitleBtn">タイトルへ</button>
+        </div>
+      </div>
+    </div>
+    </div>
+    <!-- タッチ操作ボタン（左手：移動、右手：落下・回転） -->
+    <div class="touch" id="touchPad">
+      <button data-a="left" aria-label="左へ移動">◀</button>
+      <button data-a="right" aria-label="右へ移動">▶</button>
+      <button data-a="down" aria-label="ソフトドロップ">▼</button>
+      <button data-a="drop" aria-label="ハードドロップ">⤓</button>
+      <button data-a="rotate" aria-label="回転">⟳</button>
+    </div>
+  </div>
+  <div class="side" id="side">
+    <div class="panel nextP"><h3>NEXT</h3><canvas id="next" width="120" height="90"></canvas></div>
+    <div class="panel"><h3>BEST</h3><div class="val" id="best" style="color:#ffe066">0</div></div>
+    <div class="panel"><h3>SCORE</h3><div class="val" id="score">0</div></div>
+    <div class="panel"><h3>LEVEL</h3><div class="val" id="level">1</div></div>
+    <div class="panel"><h3>LINES</h3><div class="val" id="lines">0</div></div>
+    <div class="panel help">
+      ← → : 移動<br>
+      ↑ / X : 右回転<br>
+      Z : 左回転<br>
+      ↓ : ソフトドロップ<br>
+      Space : ハードドロップ<br>
+      P : 一時停止<br>
+      M : サウンド切替
+    </div>
+    <button id="pauseBtn" aria-label="一時停止">⏸</button>
+    <button id="muteBtn" style="font-size:14px;padding:8px 10px;" aria-label="サウンド切替">🔊<span class="lbl"> サウンド ON</span></button>
+  </div>
+</div>
+
+<!-- オンラインランキングの接続先（無ければローカルのみで動く） -->
+<script src="config.js"></script>
+<script>
+(() => {
+  const COLS = 10, ROWS = 20, SIZE = 30;
+  const board = document.getElementById('board');
+  const ctx = board.getContext('2d');
+  const nextCtx = document.getElementById('next').getContext('2d');
+  const overlay = document.getElementById('overlay');
+  const ovTitle = document.getElementById('ovTitle');
+  const ovText = document.getElementById('ovText');
+  const startBtn = document.getElementById('startBtn');
+  const scoreEl = document.getElementById('score');
+  const levelEl = document.getElementById('level');
+  const linesEl = document.getElementById('lines');
+  const bestEl = document.getElementById('best');
+  const titleScreen = document.getElementById('titleScreen');
+  const hiList = document.getElementById('hiList');
+  const newRecordEl = document.getElementById('newRecord');
+  const ovBtns = document.getElementById('ovBtns');
+
+  // ===== ハイスコア（ブラウザに上位5件を保存） =====
+  const HI_KEY = 'blockfall.highscores';
+  const HI_MAX = 5;
+  let lastRankIndex = -1; // 直前のゲームがランクインした順位（ハイライト用）
+  function loadScores() {
+    try {
+      const v = JSON.parse(localStorage.getItem(HI_KEY));
+      return Array.isArray(v) ? v.filter(e => e && typeof e.score === 'number') : [];
+    } catch { return []; }
+  }
+  function saveScores(list) {
+    try { localStorage.setItem(HI_KEY, JSON.stringify(list)); } catch {}
+  }
+  // 記録を追加し、ランクインした順位（0始まり、圏外は-1）を返す
+  function recordScore(sc, ln) {
+    if (sc <= 0) return -1;
+    const list = loadScores();
+    const entry = { score: sc, lines: ln, date: Date.now() };
+    list.push(entry);
+    list.sort((a, b) => b.score - a.score || a.date - b.date);
+    const top = list.slice(0, HI_MAX);
+    saveScores(top);
+    return top.indexOf(entry);
+  }
+  const bestScore = () => (loadScores()[0] || { score: 0 }).score;
+
+  // ===== オンラインランキング（Supabase の REST API を直接呼ぶ） =====
+  const NET = window.BLOCKFALL_CONFIG || {};
+  const ONLINE = !!(NET.supabaseUrl && NET.supabaseKey && !/YOUR_|xxxx/.test(NET.supabaseUrl + NET.supabaseKey));
+  const ONLINE_TOP = 10;
+  let onlineList = null;      // 最後に取得できたランキング
+  let onlineState = 'idle';   // idle | loading | ok | error
+  let hiTab = ONLINE ? 'online' : 'local';
+
+  async function sbFetch(path, opts = {}) {
+    const headers = { apikey: NET.supabaseKey, ...(opts.headers || {}) };
+    // 旧形式の anon キー（JWT）は Authorization も必要。新形式 sb_publishable_ は apikey だけでよい
+    if (!NET.supabaseKey.startsWith('sb_')) headers.Authorization = 'Bearer ' + NET.supabaseKey;
+    const ctrl = new AbortController();
+    const timer = setTimeout(() => ctrl.abort(), 10000); // 10秒で諦める
+    try {
+      const res = await fetch(NET.supabaseUrl.replace(/\/+$/, '') + '/rest/v1/' + path,
+        { ...opts, headers, signal: ctrl.signal });
+      if (!res.ok) throw new Error('HTTP ' + res.status);
+      return res;
+    } finally { clearTimeout(timer); }
+  }
+  async function fetchOnline() {
+    if (!ONLINE) return;
+    onlineState = 'loading'; renderHiList();
+    try {
+      const res = await sbFetch(`leaderboard?select=name,score,lines&order=score.desc,created_at.asc&limit=${ONLINE_TOP}`);
+      const rows = await res.json();
+      onlineList = Array.isArray(rows) ? rows : [];
+      onlineState = 'ok';
+    } catch { onlineState = 'error'; }
+    renderHiList();
+  }
+  // 送信してランキングを取り直し、自分の順位（0始まり、圏外は-1）を返す
+  async function submitOnline(name, sc, ln) {
+    await sbFetch('scores', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Prefer: 'return=minimal' },
+      body: JSON.stringify({ name, score: sc, lines: ln }),
+    });
+    await fetchOnline();
+    return (onlineList || []).findIndex(e => e.name === name && e.score === sc);
+  }
+
+  // ===== ニックネーム =====
+  const NAME_KEY = 'blockfall.name';
+  const nameInput = document.getElementById('nameInput');
+  const cleanName = s => String(s || '').replace(/[\u0000-\u001f\u007f]/g, '').trim().slice(0, 12);
+  const getName = () => cleanName(nameInput.value);
+  try { nameInput.value = localStorage.getItem(NAME_KEY) || ''; } catch {}
+  nameInput.addEventListener('input', () => {
+    try { localStorage.setItem(NAME_KEY, getName()); } catch {}
+    if (hiTab === 'online') renderHiList(); // 自分の行のハイライトを更新
+  });
+  if (!ONLINE) nameInput.closest('label').style.display = 'none';
+
+  // ===== ランキング表示 =====
+  const tabBtns = document.querySelectorAll('#tabs button');
+  const netNote = document.getElementById('netNote');
+  const resetHiBtnEl = document.getElementById('resetHiBtn');
+  tabBtns.forEach(b => {
+    if (b.dataset.tab === 'online') b.hidden = !ONLINE;
+    b.addEventListener('click', () => {
+      hiTab = b.dataset.tab;
+      if (hiTab === 'online') fetchOnline(); else renderHiList();
+      b.blur();
+    });
+  });
+  if (!ONLINE) document.getElementById('tabs').style.display = 'none';
+
+  function addRow(i, label, sc, ln, isMe) {
+    const li = document.createElement('li');
+    if (isMe) li.className = 'me';
+    const cells = [
+      ['rank', ['🥇','🥈','🥉'][i] || (i + 1) + '.'],
+      ...(label != null ? [['nm', label]] : []),
+      ['sc', Number(sc).toLocaleString()],
+      ['ln', `${ln}ライン`],
+    ];
+    cells.forEach(([cls, text]) => {
+      const s = document.createElement('span');
+      s.className = cls; s.textContent = text; // 他人の名前は必ず textContent で
+      li.appendChild(s);
+    });
+    hiList.appendChild(li);
+  }
+  function emptyRow(text) {
+    const li = document.createElement('li');
+    li.className = 'empty'; li.textContent = text;
+    hiList.appendChild(li);
+  }
+  function renderHiList() {
+    tabBtns.forEach(b => b.classList.toggle('on', b.dataset.tab === hiTab));
+    hiList.innerHTML = '';
+    netNote.textContent = '';
+    resetHiBtnEl.style.visibility = hiTab === 'local' ? 'visible' : 'hidden';
+    if (hiTab === 'online') {
+      const me = getName();
+      if (onlineList && onlineList.length) {
+        onlineList.forEach((e, i) => addRow(i, cleanName(e.name) || '???', e.score, e.lines, me && e.name === me));
+      } else if (onlineState === 'ok') {
+        emptyRow('まだ記録がありません。一番乗りしよう！');
+      } else if (onlineState !== 'error') {
+        emptyRow('読み込み中…');
+      }
+      if (onlineState === 'error') {
+        netNote.textContent = onlineList ? '接続できません（前回取得したランキングです）' : 'ランキングに接続できません';
+      }
+    } else {
+      const list = loadScores();
+      if (!list.length) emptyRow('まだ記録がありません');
+      list.forEach((e, i) => addRow(i, null, e.score, e.lines, i === lastRankIndex));
+    }
+    bestEl.textContent = bestScore().toLocaleString();
+  }
+
+  // タッチ端末（スマホ・タブレット）かどうか。説明文の出し分けに使う
+  const IS_TOUCH = matchMedia('(pointer: coarse)').matches;
+  if (IS_TOUCH) {
+    document.querySelector('.pressKey').textContent =
+      '横スワイプ：移動　タップ：回転\n下にスワイプ：一気に落とす';
+  }
+
+  // ロゴ（1文字ずつブロックの色で）
+  (() => {
+    const logo = document.getElementById('logo');
+    const colors = ['#4dd0e1','#ffd54f','#ba68c8','#81c784','#e57373','#64b5f6','#ffb74d'];
+    const lines = ['ブロック', 'フォール'];
+    let k = 0;
+    lines.forEach((text, li) => {
+      [...text].forEach(ch => {
+        const s = document.createElement('span');
+        s.textContent = ch;
+        s.style.color = colors[k % colors.length];
+        s.style.animationDelay = `${k * 0.12}s`;
+        logo.appendChild(s); k++;
+      });
+      if (li === 0) logo.appendChild(document.createElement('br'));
+    });
+  })();
+
+  // ブロックの形と色
+  const SHAPES = [
+    { color: '#4dd0e1', m: [[0,0,0,0],[1,1,1,1],[0,0,0,0],[0,0,0,0]] },
+    { color: '#ffd54f', m: [[1,1],[1,1]] },
+    { color: '#ba68c8', m: [[0,1,0],[1,1,1],[0,0,0]] },
+    { color: '#81c784', m: [[0,1,1],[1,1,0],[0,0,0]] },
+    { color: '#e57373', m: [[1,1,0],[0,1,1],[0,0,0]] },
+    { color: '#64b5f6', m: [[1,0,0],[1,1,1],[0,0,0]] },
+    { color: '#ffb74d', m: [[0,0,1],[1,1,1],[0,0,0]] },
+  ];
+
+  let grid, piece, nextPiece, bag, score, lines, level;
+  let dropInterval, dropTimer, lastTime, running = false, paused = false, gameOver = false;
+  let flashRows = [], flashTimer = 0;
+
+  // ===== 効果音（Web Audio APIで合成。音声ファイル不要） =====
+  let audioCtx = null, muted = false;
+  function ensureAudio() {
+    if (!audioCtx) audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+    if (audioCtx.state === 'suspended') audioCtx.resume();
+  }
+  function tone(freq, dur, { type = 'square', vol = 0.15, delay = 0, slideTo = null } = {}) {
+    if (muted || !audioCtx) return;
+    const t0 = audioCtx.currentTime + delay;
+    const osc = audioCtx.createOscillator();
+    const gain = audioCtx.createGain();
+    osc.type = type;
+    osc.frequency.setValueAtTime(freq, t0);
+    if (slideTo) osc.frequency.exponentialRampToValueAtTime(slideTo, t0 + dur);
+    gain.gain.setValueAtTime(vol, t0);
+    gain.gain.exponentialRampToValueAtTime(0.001, t0 + dur);
+    osc.connect(gain).connect(audioCtx.destination);
+    osc.start(t0);
+    osc.stop(t0 + dur + 0.02);
+  }
+  function noise(dur, vol = 0.2) {
+    if (muted || !audioCtx) return;
+    const len = Math.floor(audioCtx.sampleRate * dur);
+    const buf = audioCtx.createBuffer(1, len, audioCtx.sampleRate);
+    const data = buf.getChannelData(0);
+    for (let i = 0; i < len; i++) data[i] = (Math.random() * 2 - 1) * (1 - i / len);
+    const src = audioCtx.createBufferSource();
+    const gain = audioCtx.createGain();
+    const filter = audioCtx.createBiquadFilter();
+    filter.type = 'lowpass'; filter.frequency.value = 900;
+    gain.gain.value = vol;
+    src.buffer = buf;
+    src.connect(filter).connect(gain).connect(audioCtx.destination);
+    src.start();
+  }
+  const SFX = {
+    move:   () => tone(220, 0.04, { vol: 0.06 }),
+    rotate: () => tone(520, 0.06, { type: 'triangle', vol: 0.12, slideTo: 700 }),
+    soft:   () => tone(160, 0.03, { vol: 0.04 }),
+    lock:   () => tone(110, 0.1, { type: 'triangle', vol: 0.2, slideTo: 70 }),
+    drop:   () => { noise(0.15, 0.25); tone(90, 0.15, { type: 'sine', vol: 0.3, slideTo: 50 }); },
+    clear:  (n) => {
+      const notes = [523, 659, 784, 1047, 1319];
+      for (let i = 0; i < n + 1; i++)
+        tone(notes[i], 0.12, { type: 'square', vol: 0.1, delay: i * 0.07 });
+      if (n >= 4) tone(1568, 0.35, { type: 'triangle', vol: 0.12, delay: 0.35 });
+    },
+    levelUp: () => [392, 523, 659, 784].forEach((f, i) =>
+      tone(f, 0.15, { type: 'triangle', vol: 0.15, delay: 0.45 + i * 0.09 })),
+    start:  () => [330, 440, 660].forEach((f, i) =>
+      tone(f, 0.1, { type: 'square', vol: 0.1, delay: i * 0.08 })),
+    pause:  () => tone(440, 0.08, { type: 'sine', vol: 0.12 }),
+    gameOver: () => [392, 330, 262, 196].forEach((f, i) =>
+      tone(f, 0.3, { type: 'sawtooth', vol: 0.1, delay: i * 0.22 })),
+  };
+
+  const emptyGrid = () => Array.from({ length: ROWS }, () => Array(COLS).fill(null));
+
+  // 7種を1セットにしてシャッフル（偏り防止）
+  function takeFromBag() {
+    if (!bag || bag.length === 0) {
+      bag = [0,1,2,3,4,5,6];
+      for (let i = bag.length - 1; i > 0; i--) {
+        const j = Math.floor(Math.random() * (i + 1));
+        [bag[i], bag[j]] = [bag[j], bag[i]];
+      }
+    }
+    const s = SHAPES[bag.pop()];
+    return { m: s.m.map(r => r.slice()), color: s.color, x: 0, y: 0 };
+  }
+
+  function spawn() {
+    piece = nextPiece || takeFromBag();
+    nextPiece = takeFromBag();
+    piece.x = Math.floor((COLS - piece.m[0].length) / 2);
+    piece.y = piece.m[0].every(v => !v) ? -1 : 0;
+    if (collides(piece.m, piece.x, piece.y)) endGame();
+  }
+
+  function collides(m, ox, oy) {
+    for (let y = 0; y < m.length; y++)
+      for (let x = 0; x < m[y].length; x++) {
+        if (!m[y][x]) continue;
+        const gx = ox + x, gy = oy + y;
+        if (gx < 0 || gx >= COLS || gy >= ROWS) return true;
+        if (gy >= 0 && grid[gy][gx]) return true;
+      }
+    return false;
+  }
+
+  function rotate(m, dir) {
+    const n = m.length;
+    const r = Array.from({ length: n }, () => Array(n).fill(0));
+    for (let y = 0; y < n; y++)
+      for (let x = 0; x < n; x++)
+        if (dir > 0) r[x][n - 1 - y] = m[y][x];
+        else r[n - 1 - x][y] = m[y][x];
+    return r;
+  }
+
+  function tryRotate(dir) {
+    const r = rotate(piece.m, dir);
+    // 壁際でも回せるよう少しずらして試す
+    for (const [dx, dy] of [[0,0],[-1,0],[1,0],[-2,0],[2,0],[0,-1]]) {
+      if (!collides(r, piece.x + dx, piece.y + dy)) {
+        piece.m = r; piece.x += dx; piece.y += dy;
+        SFX.rotate();
+        return;
+      }
+    }
+  }
+
+  function move(dx) {
+    if (!collides(piece.m, piece.x + dx, piece.y)) { piece.x += dx; SFX.move(); }
+  }
+
+  function softDrop() {
+    if (!collides(piece.m, piece.x, piece.y + 1)) {
+      piece.y++; score += 1; updateHUD(); SFX.soft();
+    } else lock();
+    dropTimer = 0;
+  }
+
+  function hardDrop() {
+    let d = 0;
+    while (!collides(piece.m, piece.x, piece.y + 1)) { piece.y++; d++; }
+    score += d * 2;
+    lock(true);
+  }
+
+  function ghostY() {
+    let y = piece.y;
+    while (!collides(piece.m, piece.x, y + 1)) y++;
+    return y;
+  }
+
+  function lock(hard = false) {
+    for (let y = 0; y < piece.m.length; y++)
+      for (let x = 0; x < piece.m[y].length; x++) {
+        if (!piece.m[y][x]) continue;
+        const gy = piece.y + y;
+        if (gy < 0) { endGame(); return; } // 上まで積み上がった
+        grid[gy][piece.x + x] = piece.color;
+      }
+    const full = [];
+    for (let y = 0; y < ROWS; y++) if (grid[y].every(c => c)) full.push(y);
+    if (hard) SFX.drop(); else SFX.lock();
+    if (full.length) {
+      flashRows = full; flashTimer = 200;
+      SFX.clear(full.length);
+    } else {
+      spawn();
+    }
+    updateHUD();
+    dropTimer = 0;
+  }
+
+  function clearRows() {
+    for (const y of flashRows) {
+      grid.splice(y, 1);
+      grid.unshift(Array(COLS).fill(null));
+    }
+    const n = flashRows.length;
+    score += [0, 100, 300, 500, 800][n] * level;
+    lines += n;
+    const prevLevel = level;
+    level = Math.floor(lines / 10) + 1;
+    if (level > prevLevel) SFX.levelUp();
+    dropInterval = Math.max(80, 800 - (level - 1) * 70);
+    flashRows = [];
+    updateHUD();
+    spawn();
+  }
+
+  function updateHUD() {
+    scoreEl.textContent = score;
+    levelEl.textContent = level;
+    linesEl.textContent = lines;
+  }
+
+  function drawCell(c, x, y, color, alpha = 1, s = SIZE) {
+    c.globalAlpha = alpha;
+    c.fillStyle = color;
+    c.fillRect(x * s + 1, y * s + 1, s - 2, s - 2);
+    c.fillStyle = 'rgba(255,255,255,.3)';
+    c.fillRect(x * s + 1, y * s + 1, s - 2, 4);
+    c.fillStyle = 'rgba(0,0,0,.25)';
+    c.fillRect(x * s + 1, y * s + s - 5, s - 2, 4);
+    c.globalAlpha = 1;
+  }
+
+  function drawGridLines() {
+    ctx.strokeStyle = 'rgba(255,255,255,.12)';
+    for (let x = 1; x < COLS; x++) { ctx.beginPath(); ctx.moveTo(x*SIZE,0); ctx.lineTo(x*SIZE,ROWS*SIZE); ctx.stroke(); }
+    for (let y = 1; y < ROWS; y++) { ctx.beginPath(); ctx.moveTo(0,y*SIZE); ctx.lineTo(COLS*SIZE,y*SIZE); ctx.stroke(); }
+  }
+
+  function draw() {
+    ctx.clearRect(0, 0, board.width, board.height);
+    drawGridLines();
+
+    for (let y = 0; y < ROWS; y++)
+      for (let x = 0; x < COLS; x++)
+        if (grid[y][x]) {
+          const flashing = flashRows.includes(y);
+          drawCell(ctx, x, y, flashing ? '#ffffff' : grid[y][x]);
+        }
+
+    if (piece && !flashRows.length && !gameOver) {
+      const gy = ghostY();
+      for (let y = 0; y < piece.m.length; y++)
+        for (let x = 0; x < piece.m[y].length; x++)
+          if (piece.m[y][x]) {
+            if (gy + y >= 0) drawCell(ctx, piece.x + x, gy + y, piece.color, 0.3);
+            if (piece.y + y >= 0) drawCell(ctx, piece.x + x, piece.y + y, piece.color);
+          }
+    }
+
+    // NEXT表示
+    nextCtx.clearRect(0, 0, 120, 90);
+    if (nextPiece) {
+      const s = 24, m = nextPiece.m;
+      const cells = [];
+      m.forEach((r, y) => r.forEach((v, x) => v && cells.push([x, y])));
+      const minX = Math.min(...cells.map(c => c[0])), maxX = Math.max(...cells.map(c => c[0]));
+      const minY = Math.min(...cells.map(c => c[1])), maxY = Math.max(...cells.map(c => c[1]));
+      const offX = (120 - (maxX - minX + 1) * s) / 2, offY = (90 - (maxY - minY + 1) * s) / 2;
+      nextCtx.save();
+      nextCtx.translate(offX, offY);
+      cells.forEach(([x, y]) => drawCell(nextCtx, x - minX, y - minY, nextPiece.color, 1, s));
+      nextCtx.restore();
+    }
+  }
+
+  function loop(t) {
+    if (!running) return;
+    const dt = t - lastTime; lastTime = t;
+    if (!paused) {
+      if (flashRows.length) {
+        flashTimer -= dt;
+        if (flashTimer <= 0) clearRows();
+      } else {
+        dropTimer += dt;
+        if (dropTimer >= dropInterval) {
+          dropTimer = 0;
+          if (!collides(piece.m, piece.x, piece.y + 1)) piece.y++;
+          else lock();
+        }
+      }
+    }
+    draw();
+    requestAnimationFrame(loop);
+  }
+
+  // ===== タイトル画面の背景：ブロックがゆっくり降ってくる =====
+  let inTitle = true, demoPieces = [], demoLast = 0;
+  function newDemoPiece(randomY) {
+    const s = SHAPES[Math.floor(Math.random() * SHAPES.length)];
+    let m = s.m.map(r => r.slice());
+    for (let i = Math.floor(Math.random() * 4); i > 0; i--) m = rotate(m, 1);
+    return {
+      m, color: s.color,
+      x: Math.floor(Math.random() * (COLS - m.length + 1)),
+      y: randomY ? Math.random() * ROWS - 4 : -4 - Math.random() * 3,
+      speed: 1.5 + Math.random() * 2.5, // マス/秒
+    };
+  }
+  function titleLoop(t) {
+    if (!inTitle) return;
+    const dt = Math.min(100, t - (demoLast || t)) / 1000; demoLast = t;
+    ctx.clearRect(0, 0, board.width, board.height);
+    drawGridLines();
+    demoPieces.forEach((p, i) => {
+      p.y += p.speed * dt;
+      if (p.y > ROWS) demoPieces[i] = newDemoPiece(false);
+      p.m.forEach((r, y) => r.forEach((v, x) => {
+        if (v) drawCell(ctx, p.x + x, Math.floor(p.y) + y, p.color, 0.55);
+      }));
+    });
+    requestAnimationFrame(titleLoop);
+  }
+  function showTitle() {
+    running = false; paused = false; gameOver = false;
+    piece = null; nextPiece = null; grid = emptyGrid();
+    overlay.classList.add('hidden');
+    renderHiList();
+    fetchOnline();
+    titleScreen.classList.remove('hidden');
+    draw(); // NEXT欄をクリア
+    if (!inTitle) {
+      inTitle = true;
+      demoPieces = Array.from({ length: 6 }, () => newDemoPiece(true));
+      demoLast = 0;
+      requestAnimationFrame(titleLoop);
+    }
+  }
+
+  function start() {
+    if (document.activeElement) document.activeElement.blur(); // Spaceでボタンが再度押されるのを防ぐ
+    inTitle = false;
+    titleScreen.classList.add('hidden');
+    newRecordEl.style.display = 'none';
+    ensureAudio();
+    SFX.start();
+    grid = emptyGrid();
+    bag = []; nextPiece = null;
+    score = 0; lines = 0; level = 1;
+    dropInterval = 800; dropTimer = 0;
+    flashRows = []; gameOver = false; paused = false;
+    spawn(); updateHUD();
+    overlay.classList.add('hidden');
+    running = true;
+    lastTime = performance.now();
+    requestAnimationFrame(loop);
+  }
+
+  function endGame() {
+    if (gameOver) return;
+    gameOver = true; running = false;
+    SFX.gameOver();
+    draw();
+    const prevBest = bestScore();
+    lastRankIndex = recordScore(score, lines);
+    const isBest = score > prevBest;
+    newRecordEl.style.display = isBest ? '' : 'none';
+    if (isBest) tone(1047, 0.4, { type: 'triangle', vol: 0.12, delay: 1.0 });
+    renderHiList();
+    ovTitle.textContent = 'ゲームオーバー';
+    ovText.innerHTML = `スコア: ${score.toLocaleString()}　ライン: ${lines}`
+      + (lastRankIndex >= 0 && !isBest ? `<br>ランキング ${lastRankIndex + 1} 位にランクイン！` : '');
+    ovBtns.style.display = '';
+    overlay.classList.remove('hidden');
+    sendOnlineScore(score, lines);
+  }
+
+  const netStatus = document.getElementById('netStatus');
+  async function sendOnlineScore(sc, ln) {
+    netStatus.textContent = '';
+    if (!ONLINE || sc <= 0) return;
+    const name = getName();
+    if (!name) { netStatus.textContent = 'ニックネームを入れると、みんなのランキングに載ります'; return; }
+    netStatus.textContent = 'ランキングに送信中…';
+    try {
+      const rank = await submitOnline(name, sc, ln);
+      if (!gameOver) return; // もう次のゲームが始まっている
+      netStatus.textContent = rank >= 0
+        ? `送信しました！ みんなのランキング ${rank + 1} 位 🎉`
+        : '送信しました！';
+    } catch {
+      if (gameOver) netStatus.textContent = '送信できませんでした（通信エラー）';
+    }
+  }
+
+  function togglePause() {
+    if (!running) return;
+    paused = !paused;
+    SFX.pause();
+    if (paused) {
+      ovTitle.textContent = '一時停止中';
+      ovText.textContent = IS_TOUCH ? '画面をタップで再開' : 'P キー（または画面をクリック）で再開';
+      newRecordEl.style.display = 'none';
+      ovBtns.style.display = 'none';
+      overlay.classList.remove('hidden');
+    } else {
+      overlay.classList.add('hidden');
+    }
+  }
+
+  function action(a) {
+    if (!running || paused || flashRows.length) return;
+    switch (a) {
+      case 'left': move(-1); break;
+      case 'right': move(1); break;
+      case 'down': softDrop(); break;
+      case 'rotate': tryRotate(1); break;
+      case 'rotateL': tryRotate(-1); break;
+      case 'drop': hardDrop(); break;
+    }
+  }
+
+  document.addEventListener('keydown', e => {
+    const map = {
+      ArrowLeft: 'left', ArrowRight: 'right', ArrowDown: 'down',
+      ArrowUp: 'rotate', KeyX: 'rotate', KeyZ: 'rotateL', Space: 'drop',
+    };
+    // ニックネーム入力中はゲーム操作にしない（Enterだけはスタート）
+    if (e.target === nameInput) {
+      if (e.key === 'Enter' && !e.isComposing) { e.preventDefault(); nameInput.blur(); start(); }
+      return;
+    }
+    if (e.code === 'KeyP') { togglePause(); return; }
+    if (e.code === 'KeyM') { toggleMute(); return; }
+    if (e.code === 'Enter' && !running) { e.preventDefault(); start(); return; }
+    if (e.code === 'Escape' && gameOver) { showTitle(); return; }
+    if (map[e.code]) { e.preventDefault(); action(map[e.code]); }
+  });
+
+  // ===== タッチ操作ボタン =====
+  // click ではなく pointerdown で即反応。◀ ▶ ▼ は押しっぱなしで連続入力
+  const REPEAT = { left: 60, right: 60, down: 40 }; // 連続入力の間隔(ms)
+  document.querySelectorAll('.touch button').forEach(b => {
+    let delayT = null, repT = null;
+    const stop = () => {
+      clearTimeout(delayT); clearInterval(repT); delayT = repT = null;
+      b.classList.remove('pressed');
+    };
+    b.addEventListener('pointerdown', e => {
+      e.preventDefault(); // フォーカス・長押しメニュー・後続 click を防ぐ
+      stop();
+      try { b.setPointerCapture(e.pointerId); } catch {}
+      b.classList.add('pressed');
+      const a = b.dataset.a;
+      action(a);
+      if (REPEAT[a]) delayT = setTimeout(() => { repT = setInterval(() => action(a), REPEAT[a]); }, 180);
+    });
+    ['pointerup', 'pointercancel', 'lostpointercapture'].forEach(ev => b.addEventListener(ev, stop));
+    b.addEventListener('contextmenu', e => e.preventDefault());
+  });
+
+  // ===== 盤面のスワイプ／タップ =====
+  // 横スワイプ：指の移動量1マス分ごとに1列移動（指に追従）
+  // タップ：回転 ／ 下スワイプ：ハードドロップ
+  let gesture = null;
+  board.addEventListener('pointerdown', e => {
+    if (!running || paused || gameOver) return;
+    e.preventDefault();
+    try { board.setPointerCapture(e.pointerId); } catch {}
+    gesture = { id: e.pointerId, x0: e.clientX, y0: e.clientY, lastX: e.clientX, t0: performance.now(), dir: null };
+  });
+  board.addEventListener('pointermove', e => {
+    const g = gesture;
+    if (!g || e.pointerId !== g.id) return;
+    const dx = e.clientX - g.x0, dy = e.clientY - g.y0;
+    // 最初に10px動いた向きで「横移動」か「縦（落下）」かを決める
+    if (!g.dir && Math.hypot(dx, dy) > 10) g.dir = Math.abs(dx) > Math.abs(dy) ? 'h' : 'v';
+    if (g.dir !== 'h') return;
+    const cell = board.getBoundingClientRect().width / COLS; // 画面上の1マスの幅(px)
+    while (e.clientX - g.lastX >= cell) { action('right'); g.lastX += cell; }
+    while (g.lastX - e.clientX >= cell) { action('left'); g.lastX -= cell; }
+  });
+  board.addEventListener('pointerup', e => {
+    const g = gesture;
+    if (!g || e.pointerId !== g.id) return;
+    gesture = null;
+    const dy = e.clientY - g.y0;
+    const dt = performance.now() - g.t0;
+    if (!g.dir && dt < 300) action('rotate');               // タップ
+    else if (g.dir === 'v' && dy > 40) action('drop');      // 下スワイプ
+  });
+  board.addEventListener('pointercancel', () => { gesture = null; });
+
+  // 一時停止ボタン（スマホ用）と、一時停止画面のタップで再開
+  document.getElementById('pauseBtn').addEventListener('click', e => { togglePause(); e.currentTarget.blur(); });
+  overlay.addEventListener('click', () => { if (paused) togglePause(); });
+  // アプリ切替・画面ロック時は自動で一時停止
+  document.addEventListener('visibilitychange', () => {
+    if (document.hidden && running && !paused) togglePause();
+  });
+
+  // ===== 盤面を画面に収める =====
+  // 盤面(306×606px、枠線込み)を transform: scale で縮小し、外枠のサイズも合わせる
+  const boardFit = document.getElementById('boardFit');
+  const boardBox = document.getElementById('boardBox');
+  const sideEl = document.getElementById('side');
+  const touchPad = document.getElementById('touchPad');
+  const BW = COLS * SIZE + 6, BH = ROWS * SIZE + 6;
+  function fitBoard() {
+    if (document.activeElement === nameInput) return; // キーボード表示中に縮まないように
+    const narrow = matchMedia('(max-width: 600px)').matches;
+    const vw = document.documentElement.clientWidth, vh = window.innerHeight;
+    const touchH = touchPad.offsetHeight ? touchPad.offsetHeight + 8 : 0;
+    const availH = narrow ? vh - 16 - (sideEl.offsetHeight + 8) - touchH : vh - 32 - touchH;
+    const availW = narrow ? vw - 16 : vw - 32 - 20 - sideEl.offsetWidth;
+    const s = Math.max(0.4, Math.min(1, availW / BW, availH / BH));
+    boardBox.style.transform = s < 1 ? `scale(${s})` : '';
+    boardFit.style.width = `${BW * s}px`;
+    boardFit.style.height = `${BH * s}px`;
+  }
+  window.addEventListener('resize', fitBoard);
+  window.addEventListener('orientationchange', () => setTimeout(fitBoard, 200));
+  nameInput.addEventListener('blur', () => setTimeout(fitBoard, 300));
+  fitBoard();
+
+  startBtn.addEventListener('click', start);
+  document.getElementById('titleStartBtn').addEventListener('click', start);
+  document.getElementById('toTitleBtn').addEventListener('click', showTitle);
+  // 記録リセット：誤操作防止のため3秒以内に2回押すと消去
+  const resetHiBtn = document.getElementById('resetHiBtn');
+  let resetArmed = null;
+  resetHiBtn.addEventListener('click', () => {
+    if (resetArmed) {
+      clearTimeout(resetArmed); resetArmed = null;
+      saveScores([]); lastRankIndex = -1; renderHiList();
+      resetHiBtn.textContent = '記録を消しました';
+      setTimeout(() => { resetHiBtn.textContent = '記録をリセット'; }, 1500);
+    } else {
+      resetHiBtn.textContent = '本当に消す？もう一度押してください';
+      resetArmed = setTimeout(() => {
+        resetArmed = null; resetHiBtn.textContent = '記録をリセット';
+      }, 3000);
+    }
+    resetHiBtn.blur();
+  });
+
+  const muteBtn = document.getElementById('muteBtn');
+  function toggleMute() {
+    muted = !muted;
+    muteBtn.innerHTML = muted ? '🔇<span class="lbl"> サウンド OFF</span>' : '🔊<span class="lbl"> サウンド ON</span>';
+    if (!muted) { ensureAudio(); SFX.pause(); }
+  }
+  muteBtn.addEventListener('click', () => { toggleMute(); muteBtn.blur(); });
+
+  inTitle = false; // showTitle() でタイトルループを開始させる
+  showTitle();
+})();
+</script>
+</body>
+</html>
